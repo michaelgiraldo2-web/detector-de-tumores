@@ -19,7 +19,7 @@
     border-radius: 8px; font-size: 14px; cursor: pointer; }
   .botones button.activo { background: var(--acento); color: #fff; border-color: var(--acento); }
   main { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 14px; padding: 0 20px 20px; }
-  .lienzo { background: var(--panel); border: 1px solid var(--borde); border-radius: 10px; position: relative; overflow: hidden; }
+  .lienzo { align-self: start; background: var(--panel); border: 1px solid var(--borde); border-radius: 10px; position: relative; overflow: hidden; }
   canvas { display: block; width: 100%; height: 600px; cursor: grab; touch-action: none; }
   canvas:active { cursor: grabbing; }
   .controles { position: absolute; left: 12px; bottom: 10px; display: flex; gap: 14px; font-size: 13px; color: var(--suave);
@@ -61,6 +61,7 @@
     <div class="controles" id="controles">
       <label><input type="checkbox" id="girar" checked> Girar solo</label>
       <label id="lblSeparar"><input type="checkbox" id="separar"> Separar hojas</label>
+      <label id="lblGrises"><input type="checkbox" id="grises"> Mostrar todos los grises</label>
     </div>
   </div>
   <aside id="panel"></aside>
@@ -74,6 +75,8 @@
   const chkGirar = document.getElementById('girar');
   const chkSeparar = document.getElementById('separar');
   const lblSeparar = document.getElementById('lblSeparar');
+  const chkGrises = document.getElementById('grises');
+  const lblGrises = document.getElementById('lblGrises');
   const ayuda = document.getElementById('ayuda');
 
   let escena = 'cubo';
@@ -214,6 +217,21 @@
     }
     return { hoja: PRIMERA + h, lineas, puntos };
   });
+  // El gris al azar de cada punto de afuera del tumor (0 a 255), como en la resonancia
+  const grisTumor = tumor.map(hoja => hoja.map(fila => fila.map(v => (v === 0 ? azarEntre(0, 255) : 30))));
+  // Cada hoja con todos sus grises se pinta una sola vez en una imagen pequena (1 pixel = 1 punto)
+  const imagenesGrises = grisTumor.map((hoja, h) => {
+    const cv = document.createElement('canvas'); cv.width = TG; cv.height = TG;
+    const g2 = cv.getContext('2d'), img = g2.createImageData(TG, TG);
+    for (let f = 0; f < TG; f++) for (let c = 0; c < TG; c++) {
+      const i = (f * TG + c) * 4, g = hoja[f][c];
+      img.data[i] = img.data[i + 1] = img.data[i + 2] = g;
+      // Como en un acetato: lo claro casi no lleva tinta (transparente), lo oscuro tapa mas
+      img.data[i + 3] = tumor[h][f][c] === 0 ? Math.round(255 * (0.04 + 0.5 * (1 - g / 255))) : 0;
+    }
+    g2.putImageData(img, 0, 0);
+    return cv;
+  });
   const conTumor = infoTumor.filter(x => x.lineas > 0);
   const recordTumor = infoTumor.reduce((a, b) => (b.lineas > a.lineas ? b : a));
 
@@ -325,7 +343,20 @@
       for (let f = 0; f < TG; f++) for (let c = 0; c < TG; c++) {
         const v = tumor[h][f][c];
         if (v === 2) cuadroPlano(caras, c - off, y, f - off, 0.94, ROJO, 0.92);
-        else if (v === 1) cuadroPlano(caras, c - off, y, f - off, 0.94, [45, 45, 50], 0.45);
+        else if (v === 1) cuadroPlano(caras, c - off, y, f - off, 0.94, chkGrises.checked ? gris(30) : [45, 45, 50], chkGrises.checked ? 0.8 : 0.45);
+      }
+      if (chkGrises.checked) {
+        // Se pega la imagen de la hoja sobre la lamina, fila por fila (asi respeta la perspectiva)
+        for (let f = 0; f < TG; f++) {
+          const o = pantalla(vista([-m, y, -m + f])), ec = pantalla(vista([m, y, -m + f])), ef = pantalla(vista([-m, y, -m + f + 1]));
+          ctx.save();
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          const dpr = canvas.width / W;
+          ctx.setTransform(dpr * (ec[0] - o[0]) / TG, dpr * (ec[1] - o[1]) / TG, dpr * (ef[0] - o[0]), dpr * (ef[1] - o[1]), dpr * o[0], dpr * o[1]);
+          ctx.imageSmoothingEnabled = false;
+          ctx.drawImage(imagenesGrises[h], 0, f, TG, 1, 0, 0, TG, 1.02);
+          ctx.restore();
+        }
       }
       dibujarCaras(caras);
     }
@@ -343,6 +374,28 @@
       for (let f = 0; f < 3; f++) s += cubito27[h][f].join('\t') + '\n';
     }
     return s + 'El punto es sospechoso';
+  }
+  // Escena 3: el cubito del punto azul de la orilla (hoja 50, fila 50, col 49).
+  // Su primera columna es la col 48, que quedo por fuera del tumor (numeros al azar).
+  const azarOrilla = [];
+  for (let i = 0; i < 9; i++) azarOrilla.push(azarEntre(60, 255));
+  function consolaOrilla() {
+    const tit = ['Hoja inferior: 49', 'Hoja intermedia: 50', 'Hoja superior: 51'];
+    let s = '', k = 0;
+    for (let h = 0; h < 3; h++) {
+      s += tit[h] + '\n';
+      for (let f = 0; f < 3; f++) s += azarOrilla[k++] + '\t30\t30\n';
+    }
+    return s + 'El punto no es sospechoso';
+  }
+  function consolaFila() {
+    return 'Hoja 50, fila 50:\n' +
+      'col 49  toca la col 48 (al azar)  -> NO\n' +
+      'col 50  27 numeros en 30          -> SI\n' +
+      'col 51  27 numeros en 30          -> SI\n' +
+      'col 52  27 numeros en 30          -> SI\n' +
+      'col 53  toca la col 54 (al azar)  -> NO\n' +
+      '3 seguidos: 1 linea, 3 puntos';
   }
   const TEXTOS = {
     cubo: `<h2>1. El cubo completo</h2>
@@ -364,7 +417,7 @@
       <p><b>La escalera:</b> <code>Fila3EnRango?</code> revisa 3 numeros (col), <code>Cuadro3EnRango?</code> 3 filas, y <code>PuntoSospechoso?</code> 3 hojas.</p>
       <p>Marque <b>Separar hojas</b> para ver los 3 cuadros que imprime <code>ImprimirCubito</code>:</p>
       <pre class="consola">${consolaCubito()}</pre>`,
-    linea: `<h2>3. Una linea sospechosa</h2>
+    linea: () => `<h2>3. Una linea sospechosa</h2>
       <p>Una linea son <b>3 o mas puntos sospechosos seguidos</b> en la misma hoja y la misma fila. Es el indicio de un posible tumor.</p>
       <div class="leyenda">
         <div><span class="c" style="background:#d93025"></span> Los 3 puntos sospechosos (la linea)</div>
@@ -373,6 +426,13 @@
       </div>
       <p>Es justo lo que arma <code>(CrearTumor 50 50 50)</code>: un bloque de 3 hojas x 3 filas x 5 columnas con 30.</p>
       <p>Los azules de la orilla estan en rango, pero su cubito toca numeros al azar, entonces <b>no</b> son sospechosos. En el dibujo del programa se ven casi negros (30 / 255).</p>
+      <p><b>Que se necesita para llegar a una linea:</b></p>
+      <p>1. Cada punto de la fila se revisa con <code>PuntoSospechoso?</code>: su cubito de 27 numeros tiene que estar todo entre 20 y 40.<br>
+      2. <code>Linea3Sospechosa?</code> mira si col, col+1 y col+2 son sospechosos.<br>
+      3. Si hay 3 o mas seguidos, es una linea.</p>
+      <pre class="consola">${consolaFila()}</pre>
+      <p>Asi imprime <code>ImprimirCubito</code> el punto azul de la col 49. La primera columna de cada cuadro es la col 48, que esta por fuera del tumor:</p>
+      <pre class="consola">${consolaOrilla()}</pre>
       <div class="nota"><code>InicioDeLinea?</code> hace que una linea de 4 o mas puntos cuente como <b>una sola</b>.</div>`,
     hoja: `<h2>4. Una hoja dibujada (opcion 2)</h2>
       <p>Asi se ve la ventana de <code>AnalizarHoja</code>: cada punto es un cuadrito de <b>5 x 5 pixeles</b> pintado con su gris (<code>Gris</code>), y los que estan en una linea, en <b>rojo</b> (<code>ColorDe</code>).</p>
@@ -393,6 +453,7 @@
       <p>Cada hoja muestra un <b>corte</b> del tumor: en las de las puntas el corte es pequeno, y en las del medio es grande.</p>
       <p>Las hojas de arriba y de abajo solo tienen <b>orilla oscura</b>: no tienen rojo porque ahi el cubito ya se sale del tumor.</p>
       <p>El <b>informe</b> (opcion 3) marcaria lineas en <b>${conTumor.length} hojas</b> (de la ${conTumor[0].hoja} a la ${conTumor[conTumor.length - 1].hoja}). El record seria la <b>hoja ${recordTumor.hoja}</b>, con ${recordTumor.lineas} lineas y ${recordTumor.puntos} puntos.</p>
+      <p>Con <b>Mostrar todos los grises</b> se imprime la hoja completa, como en la vida real: lo claro casi no lleva tinta y queda transparente, y lo oscuro tapa. El tumor se nota como una mancha oscura, pero los puntos oscuros al azar hacen <b>ruido</b>: a ojo cuesta verlo, y por eso el programa revisa numero por numero.</p>
       <div class="nota">Marque <b>Separar hojas</b> para ver cada acetato por aparte, y desmarquelo para juntarlos y ver el tumor completo.</div>`
   };
 
@@ -403,6 +464,7 @@
     document.getElementById('controles').style.display = con3D ? 'flex' : 'none';
     ayuda.style.display = con3D ? 'block' : 'none';
     lblSeparar.style.display = (escena === 'punto' || escena === 'linea' || escena === 'tumor') ? 'inline' : 'none';
+    lblGrises.style.display = escena === 'tumor' ? 'inline' : 'none';
   }
 
   // ---------- Bucle ----------
@@ -450,7 +512,8 @@
     escena = inicial[0];
     document.querySelectorAll('#botones button').forEach(x => x.classList.toggle('activo', x.dataset.escena === escena));
   }
-  if (inicial[1] === 'separar') { chkSeparar.checked = true; separarMeta = 1; separar = 1; }
+  if (inicial.includes('separar')) { chkSeparar.checked = true; separarMeta = 1; separar = 1; }
+  if (inicial.includes('grises')) chkGrises.checked = true;
 
   ajustar(); ponerPanel(); cuadro();
 })();
