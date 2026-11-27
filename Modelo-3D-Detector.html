@@ -52,6 +52,7 @@
   <button data-escena="punto">2. Un punto sospechoso</button>
   <button data-escena="linea">3. Una linea sospechosa</button>
   <button data-escena="hoja">4. Una hoja dibujada</button>
+  <button data-escena="tumor">5. El tumor en hojas transparentes</button>
 </div>
 <main>
   <div class="lienzo">
@@ -186,6 +187,36 @@
   for (let f = 0; f < NH; f++) { const fila = []; for (let c = 0; c < NH; c++) fila.push(azarEntre(60, 255)); hojaPlana.push(fila); }
   for (let f = 13; f <= 15; f++) for (let c = 11; c <= 17; c++) hojaPlana[f][c] = 30;
 
+  // Escena 5: un tumor con forma de bola, cortado en hojas transparentes
+  const TG = 20, TS = 14, PRIMERA = 44; // 14 hojas de 20 x 20; la primera es la hoja 44 del programa
+  function dentroTumor(h, f, c) {
+    const a = ((c - 9.5) / 6) ** 2 + ((f - 9.5) / 4.6) ** 2 + ((h - 6.5) / 4.8) ** 2;
+    const b = ((c - 13) / 3.2) ** 2 + ((f - 7) / 3) ** 2 + ((h - 8) / 3.2) ** 2; // un bulto a un lado
+    return a <= 1 || b <= 1;
+  }
+  const tumor = [];      // 0 = afuera, 1 = en rango (30), 2 = punto sospechoso
+  for (let h = 0; h < TS; h++) { const hoja = []; for (let f = 0; f < TG; f++) { const fila = []; for (let c = 0; c < TG; c++) fila.push(dentroTumor(h, f, c) ? 1 : 0); hoja.push(fila); } tumor.push(hoja); }
+  for (let h = 1; h < TS - 1; h++) for (let f = 1; f < TG - 1; f++) for (let c = 1; c < TG - 1; c++) {
+    let todos = true;
+    for (let dh = -1; dh <= 1 && todos; dh++) for (let df = -1; df <= 1 && todos; df++) for (let dc = -1; dc <= 1 && todos; dc++)
+      if (!dentroTumor(h + dh, f + df, c + dc)) todos = false;
+    if (todos) tumor[h][f][c] = 2;
+  }
+  // Informe de estas hojas: lineas (3 o mas rojos seguidos en una fila) y puntos de cada una
+  const infoTumor = tumor.map((hoja, h) => {
+    let lineas = 0, puntos = 0;
+    for (const fila of hoja) {
+      let seguidos = 0;
+      for (let c = 0; c <= TG; c++) {
+        if (c < TG && fila[c] === 2) { seguidos++; puntos++; }
+        else { if (seguidos >= 3) lineas++; seguidos = 0; }
+      }
+    }
+    return { hoja: PRIMERA + h, lineas, puntos };
+  });
+  const conTumor = infoTumor.filter(x => x.lineas > 0);
+  const recordTumor = infoTumor.reduce((a, b) => (b.lineas > a.lineas ? b : a));
+
   // ---------- Dibujo de cada escena ----------
   function escenaCubo() {
     escala = Math.min(W, H) / 17;
@@ -271,6 +302,38 @@
     ctx.fillText('col  -->', W / 2, 8);
   }
 
+  function escenaTumor() {
+    escala = Math.min(W, H) / (36 + separar * 14);
+    const paso = 0.75 + separar * 1.1; // distancia entre hojas
+    const off = (TG - 1) / 2, offH = (TS - 1) / 2;
+    // Cada hoja se dibuja completa (lamina + sus cuadritos), de la mas lejana a la mas cercana
+    const hojas = [];
+    for (let h = 0; h < TS; h++) {
+      const y = (h - offH) * paso;
+      hojas.push({ h, y, prof: vista([0, y, 0])[2] });
+    }
+    hojas.sort((a, b) => b.prof - a.prof);
+    for (const { h, y } of hojas) {
+      const m = off + 0.5;
+      const pts = [[-m, y, -m], [m, y, -m], [m, y, m], [-m, y, m]].map(p => pantalla(vista(p)));
+      ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < 4; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(190,215,235,0.10)'; ctx.fill();
+      ctx.strokeStyle = 'rgba(63,127,191,0.45)'; ctx.lineWidth = 1; ctx.stroke();
+      const caras = [];
+      for (let f = 0; f < TG; f++) for (let c = 0; c < TG; c++) {
+        const v = tumor[h][f][c];
+        if (v === 2) cuadroPlano(caras, c - off, y, f - off, 0.94, ROJO, 0.92);
+        else if (v === 1) cuadroPlano(caras, c - off, y, f - off, 0.94, [45, 45, 50], 0.45);
+      }
+      dibujarCaras(caras);
+    }
+    const m = off + 0.5;
+    texto3D([m + 1.2, (0 - offH) * paso, -m], 'hoja ' + PRIMERA, '#6a1b9a', 12, 'left');
+    texto3D([m + 1.2, (TS - 1 - offH) * paso, -m], 'hoja ' + (PRIMERA + TS - 1), '#6a1b9a', 12, 'left');
+  }
+
   // ---------- Textos del panel ----------
   function consolaCubito() {
     const tit = ['Hoja inferior: 49', 'Hoja intermedia: 50', 'Hoja superior: 51'];
@@ -319,7 +382,18 @@
         <div><span class="c" style="background:transparent;border:2px dashed #3f7fbf"></span> Parte interna (el borde se pinta, pero no se analiza)</div>
       </div>
       <p>En el programa la hoja es de 100 x 100, o sea 500 x 500 pixeles, y abajo quedan 60 pixeles para el texto.</p>
-      <p>Aqui la linea tiene 5 puntos seguidos: cuenta <b>1 linea</b> y <b>5 puntos</b>.</p>`
+      <p>Aqui la linea tiene 5 puntos seguidos: cuenta <b>1 linea</b> y <b>5 puntos</b>.</p>`,
+    tumor: () => `<h2>5. El tumor en hojas transparentes</h2>
+      <p>Imagine que cada hoja que dibuja la <b>opcion 2</b> se imprime en un <b>acetato</b> (plastico transparente) y se ponen una encima de otra en orden. Al mirarlas juntas, las manchas de cada hoja forman la <b>forma en 3D del tumor</b>.</p>
+      <div class="leyenda">
+        <div><span class="c" style="background:#d93025"></span> Puntos sospechosos (todo su cubito entre 20 y 40)</div>
+        <div><span class="c" style="background:#2d2d32"></span> En rango, pero no sospechosos (la orilla del tumor)</div>
+        <div><span class="c" style="background:rgba(190,215,235,.5);border:1px solid #3f7fbf"></span> Cada lamina es una hoja (el resto de puntos se deja transparente)</div>
+      </div>
+      <p>Cada hoja muestra un <b>corte</b> del tumor: en las de las puntas el corte es pequeno, y en las del medio es grande.</p>
+      <p>Las hojas de arriba y de abajo solo tienen <b>orilla oscura</b>: no tienen rojo porque ahi el cubito ya se sale del tumor.</p>
+      <p>El <b>informe</b> (opcion 3) marcaria lineas en <b>${conTumor.length} hojas</b> (de la ${conTumor[0].hoja} a la ${conTumor[conTumor.length - 1].hoja}). El record seria la <b>hoja ${recordTumor.hoja}</b>, con ${recordTumor.lineas} lineas y ${recordTumor.puntos} puntos.</p>
+      <div class="nota">Marque <b>Separar hojas</b> para ver cada acetato por aparte, y desmarquelo para juntarlos y ver el tumor completo.</div>`
   };
 
   function ponerPanel() {
@@ -328,7 +402,7 @@
     const con3D = escena !== 'hoja';
     document.getElementById('controles').style.display = con3D ? 'flex' : 'none';
     ayuda.style.display = con3D ? 'block' : 'none';
-    lblSeparar.style.display = (escena === 'punto' || escena === 'linea') ? 'inline' : 'none';
+    lblSeparar.style.display = (escena === 'punto' || escena === 'linea' || escena === 'tumor') ? 'inline' : 'none';
   }
 
   // ---------- Bucle ----------
@@ -345,6 +419,7 @@
     if (escena === 'cubo') escenaCubo();
     else if (escena === 'punto') escenaPunto();
     else if (escena === 'linea') escenaLinea();
+    else if (escena === 'tumor') escenaTumor();
     else escenaHoja();
     requestAnimationFrame(cuadro);
   }
