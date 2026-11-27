@@ -1,0 +1,384 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Modelo 3D - Detector de tumores</title>
+<style>
+  :root {
+    --fondo: #f4f6f8; --panel: #ffffff; --texto: #1f2933; --suave: #5b6b7a;
+    --borde: #d5dde4; --acento: #2f4858; --rojo: #d93025; --azul: #3f7fbf; --oro: #e0a800;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Segoe UI", Arial, sans-serif; background: var(--fondo); color: var(--texto); }
+  header { padding: 14px 20px 8px; }
+  h1 { margin: 0; font-size: 22px; color: var(--acento); }
+  .sub { margin: 2px 0 0; color: var(--suave); font-size: 14px; }
+  .botones { display: flex; flex-wrap: wrap; gap: 8px; padding: 6px 20px 10px; }
+  .botones button { border: 1px solid var(--borde); background: var(--panel); color: var(--texto); padding: 8px 14px;
+    border-radius: 8px; font-size: 14px; cursor: pointer; }
+  .botones button.activo { background: var(--acento); color: #fff; border-color: var(--acento); }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 14px; padding: 0 20px 20px; }
+  .lienzo { background: var(--panel); border: 1px solid var(--borde); border-radius: 10px; position: relative; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 600px; cursor: grab; touch-action: none; }
+  canvas:active { cursor: grabbing; }
+  .controles { position: absolute; left: 12px; bottom: 10px; display: flex; gap: 14px; font-size: 13px; color: var(--suave);
+    background: rgba(255,255,255,.85); padding: 6px 10px; border-radius: 8px; }
+  .controles label { cursor: pointer; }
+  .ayuda { position: absolute; right: 12px; top: 10px; font-size: 12px; color: var(--suave); }
+  aside { background: var(--panel); border: 1px solid var(--borde); border-radius: 10px; padding: 14px 16px; font-size: 14px; line-height: 1.5; }
+  aside h2 { margin: 0 0 6px; font-size: 17px; color: var(--acento); }
+  aside p { margin: 6px 0; }
+  code { font-family: Consolas, monospace; background: #eef2f0; padding: 0 3px; border-radius: 3px; font-size: 13px; }
+  .leyenda { margin: 10px 0 4px; display: grid; gap: 5px; }
+  .leyenda div { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+  .leyenda span.c { width: 16px; height: 16px; border-radius: 3px; border: 1px solid rgba(0,0,0,.25); flex: none; }
+  pre.consola { background: #1f2933; color: #e8edf1; font: 12.5px/1.45 Consolas, monospace; padding: 8px 10px; border-radius: 6px; margin: 8px 0 0; white-space: pre; overflow-x: auto; }
+  .nota { background: #fff8e1; border: 1px solid #e3c766; border-radius: 6px; padding: 6px 9px; margin-top: 10px; font-size: 13px; }
+  @media (max-width: 900px) {
+    main { grid-template-columns: 1fr; padding: 0 16px 16px; }
+    header, .botones { padding-left: 16px; padding-right: 16px; }
+    canvas { height: 420px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Detector de tumores en 3D</h1>
+  <p class="sub">Resonancia magnetica en tonos de grises - IS105 - Michael Giraldo Roman</p>
+</header>
+<div class="botones" id="botones">
+  <button data-escena="cubo" class="activo">1. El cubo completo</button>
+  <button data-escena="punto">2. Un punto sospechoso</button>
+  <button data-escena="linea">3. Una linea sospechosa</button>
+  <button data-escena="hoja">4. Una hoja dibujada</button>
+</div>
+<main>
+  <div class="lienzo">
+    <canvas id="c"></canvas>
+    <div class="ayuda" id="ayuda">Arrastre para girar</div>
+    <div class="controles" id="controles">
+      <label><input type="checkbox" id="girar" checked> Girar solo</label>
+      <label id="lblSeparar"><input type="checkbox" id="separar"> Separar hojas</label>
+    </div>
+  </div>
+  <aside id="panel"></aside>
+</main>
+
+<script>
+(function () {
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+  const panel = document.getElementById('panel');
+  const chkGirar = document.getElementById('girar');
+  const chkSeparar = document.getElementById('separar');
+  const lblSeparar = document.getElementById('lblSeparar');
+  const ayuda = document.getElementById('ayuda');
+
+  let escena = 'cubo';
+  let yaw = -0.7, pitch = 0.45;
+  let separar = 0, separarMeta = 0;
+
+  // Numeros al azar fijos (para que no cambien cada cuadro)
+  let semilla = 7;
+  function azar() { semilla = (semilla * 16807) % 2147483647; return (semilla - 1) / 2147483646; }
+  function azarEntre(a, b) { return a + Math.floor(azar() * (b - a + 1)); }
+
+  // Colores
+  const ROJO = [217, 48, 37], AZUL = [63, 127, 191], ORO = [224, 168, 0], BLANCO = [235, 238, 241];
+  function gris(v) { return [v, v, v]; }
+  function css(c, a) { return 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + (a == null ? 1 : a) + ')'; }
+
+  // ---------- Geometria ----------
+  function vista(p) {
+    const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const x1 = p[0] * cy - p[2] * sy, z1 = p[0] * sy + p[2] * cy;
+    const y2 = p[1] * cp - z1 * sp, z2 = p[1] * sp + z1 * cp;
+    return [x1, y2, z2];
+  }
+  let W = 0, H = 0, escala = 40;
+  function pantalla(v) {
+    const d = 30, f = d / (d + v[2]);
+    return [W / 2 + v[0] * escala * f, H / 2 - v[1] * escala * f];
+  }
+
+  const CARAS = [
+    { n: [1, 0, 0], v: [[1,0,0],[1,1,0],[1,1,1],[1,0,1]] },
+    { n: [-1, 0, 0], v: [[0,0,0],[0,0,1],[0,1,1],[0,1,0]] },
+    { n: [0, 1, 0], v: [[0,1,0],[0,1,1],[1,1,1],[1,1,0]] },
+    { n: [0, -1, 0], v: [[0,0,0],[1,0,0],[1,0,1],[0,0,1]] },
+    { n: [0, 0, 1], v: [[0,0,1],[1,0,1],[1,1,1],[0,1,1]] },
+    { n: [0, 0, -1], v: [[0,0,0],[0,1,0],[1,1,0],[1,0,0]] }
+  ];
+  const LUZ = (function () { const l = [0.4, 0.8, -0.45]; const m = Math.hypot(l[0], l[1], l[2]); return [l[0]/m, l[1]/m, l[2]/m]; })();
+
+  // Un cubito: centro (x,y,z), lado s
+  function cubito(lista, x, y, z, s, color, alfa, linea) {
+    const h = s / 2;
+    for (const c of CARAS) {
+      const nv = vista(c.n);
+      if (nv[2] > 0.001) continue; // cara de atras
+      const pts = c.v.map(q => vista([x - h + q[0] * s, y - h + q[1] * s, z - h + q[2] * s]));
+      const prof = pts.reduce((a, p) => a + p[2], 0) / 4;
+      const luz = 0.62 + 0.38 * Math.max(0, c.n[0] * LUZ[0] + c.n[1] * LUZ[1] + c.n[2] * LUZ[2]);
+      lista.push({ pts, prof, color: [color[0] * luz, color[1] * luz, color[2] * luz].map(Math.round), alfa, linea });
+    }
+  }
+  // Un cuadro plano horizontal (para las hojas del cubo grande)
+  function cuadroPlano(lista, x, y, z, s, color, alfa) {
+    const h = s / 2;
+    const pts = [[x-h,y,z-h],[x+h,y,z-h],[x+h,y,z+h],[x-h,y,z+h]].map(vista);
+    lista.push({ pts, prof: pts.reduce((a, p) => a + p[2], 0) / 4, color, alfa, linea: null });
+  }
+  function dibujarCaras(lista) {
+    lista.sort((a, b) => b.prof - a.prof);
+    for (const f of lista) {
+      const p = f.pts.map(pantalla);
+      ctx.beginPath(); ctx.moveTo(p[0][0], p[0][1]);
+      for (let i = 1; i < p.length; i++) ctx.lineTo(p[i][0], p[i][1]);
+      ctx.closePath();
+      ctx.fillStyle = css(f.color, f.alfa); ctx.fill();
+      if (f.linea) { ctx.strokeStyle = f.linea; ctx.lineWidth = 1; ctx.stroke(); }
+    }
+  }
+  function linea3D(a, b, color, ancho, guiones) {
+    const p = pantalla(vista(a)), q = pantalla(vista(b));
+    ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]);
+    ctx.strokeStyle = color; ctx.lineWidth = ancho || 1; ctx.setLineDash(guiones || []); ctx.stroke(); ctx.setLineDash([]);
+  }
+  function texto3D(p, t, color, tam, alinear) {
+    const s = pantalla(vista(p));
+    ctx.font = 'bold ' + (tam || 14) + 'px "Segoe UI", Arial, sans-serif';
+    ctx.fillStyle = color || '#2f4858'; ctx.textAlign = alinear || 'center'; ctx.textBaseline = 'middle';
+    ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.strokeText(t, s[0], s[1]);
+    ctx.fillText(t, s[0], s[1]);
+  }
+  function caja(min, max, color, ancho, guiones) {
+    const [a, b, c] = min, [d, e, f] = max;
+    const v = [[a,b,c],[d,b,c],[d,b,f],[a,b,f],[a,e,c],[d,e,c],[d,e,f],[a,e,f]];
+    const ar = [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]];
+    for (const [i, j] of ar) linea3D(v[i], v[j], color, ancho, guiones);
+  }
+  function flecha(desde, hasta, color, etiqueta) {
+    linea3D(desde, hasta, color, 2.5);
+    texto3D(hasta, etiqueta, color, 14);
+  }
+
+  // ---------- Datos de cada escena ----------
+  // Escena 1: cubo representado con 10 hojas de 10 x 10 (en el programa son 100)
+  const N = 10;
+  const hojasCubo = [];
+  for (let h = 0; h < N; h++) {
+    const hoja = [];
+    for (let f = 0; f < N; f++) { const fila = []; for (let c = 0; c < N; c++) fila.push(azarEntre(60, 255)); hoja.push(fila); }
+    hojasCubo.push(hoja);
+  }
+  // Una linea sospechosa en la hoja del medio
+  const HL = 5, FL = 5;
+  for (let c = 3; c <= 5; c++) hojasCubo[HL][FL][c] = -1;
+
+  // Escena 2: el cubito de 27 numeros entre 20 y 40
+  const cubito27 = [];
+  for (let h = 0; h < 3; h++) { const hoja = []; for (let f = 0; f < 3; f++) { const fila = []; for (let c = 0; c < 3; c++) fila.push(azarEntre(20, 40)); hoja.push(fila); } cubito27.push(hoja); }
+
+  // Escena 4: hoja dibujada 30 x 30
+  const NH = 30, hojaPlana = [];
+  for (let f = 0; f < NH; f++) { const fila = []; for (let c = 0; c < NH; c++) fila.push(azarEntre(60, 255)); hojaPlana.push(fila); }
+  for (let f = 13; f <= 15; f++) for (let c = 11; c <= 17; c++) hojaPlana[f][c] = 30;
+
+  // ---------- Dibujo de cada escena ----------
+  function escenaCubo() {
+    escala = Math.min(W, H) / 17;
+    const caras = [];
+    const paso = 0.95; // distancia entre hojas
+    const off = (N - 1) / 2;
+    for (let h = 0; h < N; h++) {
+      const y = (h - off) * paso;
+      const borde = (h === 0 || h === N - 1);
+      for (let f = 0; f < N; f++) for (let c = 0; c < N; c++) {
+        const v = hojasCubo[h][f][c];
+        const esBorde = borde || f === 0 || f === N - 1 || c === 0 || c === N - 1;
+        if (v === -1) caras.push(...[]), cuadroPlano(caras, c - off, y, f - off, 0.92, ROJO, 0.95);
+        else cuadroPlano(caras, c - off, y, f - off, 0.92, gris(v), esBorde ? 0.10 : (h === HL ? 0.55 : 0.16));
+      }
+    }
+    dibujarCaras(caras);
+    const m = off + 0.5, ym = off * paso + 0.3;
+    caja([-m, -ym, -m], [m, ym, m], '#2f4858', 1.6);
+    const mi = off - 0.5, ymi = (off - 1) * paso + 0.15;
+    caja([-mi, -ymi, -mi], [mi, ymi, mi], 'rgba(63,127,191,.9)', 1.3, [5, 4]);
+    flecha([-m, -ym, m + 0.6], [m + 1.6, -ym, m + 0.6], '#b5651d', 'col  0 - 99');
+    flecha([-m - 0.6, -ym, -m], [-m - 0.6, -ym, m + 1.6], '#2e7d32', 'fila  0 - 99');
+    flecha([-m - 0.6, -ym, m + 0.6], [-m - 0.6, ym + 1.4, m + 0.6], '#6a1b9a', 'hoja  0 - 99');
+    texto3D([m - 1.5, (HL - off) * paso + 0.7, FL - off], 'linea sospechosa', '#d93025', 13);
+  }
+
+  function escenaPunto() {
+    escala = Math.min(W, H) / 7.5;
+    const gap = 1 + separar * 1.1;
+    const caras = [];
+    for (let h = 0; h < 3; h++) for (let f = 0; f < 3; f++) for (let c = 0; c < 3; c++) {
+      const centro = (h === 1 && f === 1 && c === 1);
+      cubito(caras, c - 1, (h - 1) * gap, f - 1, 0.86, centro ? ORO : AZUL, centro ? 1 : 0.3, 'rgba(20,50,90,.35)');
+    }
+    dibujarCaras(caras);
+    texto3D([2.1, -1 * gap, -1], 'hoja - 1 (inferior)', '#6a1b9a', 13, 'left');
+    texto3D([2.1, 0, -1], 'hoja (la del punto)', '#6a1b9a', 13, 'left');
+    texto3D([2.1, 1 * gap, -1], 'hoja + 1 (superior)', '#6a1b9a', 13, 'left');
+    texto3D([0, 1 * gap + 1.2, 0], 'el punto (centro)', '#b07d00', 14);
+    flecha([-1.6, -1 * gap - 0.6, 1.6], [1.8, -1 * gap - 0.6, 1.6], '#b5651d', 'col-1  col  col+1');
+    flecha([-1.6, -1 * gap - 0.6, -1.6], [-1.6, -1 * gap - 0.6, 1.9], '#2e7d32', 'fila-1  fila  fila+1');
+  }
+
+  function escenaLinea() {
+    escala = Math.min(W, H) / 10.5;
+    const gap = 1 + separar * 1.1;
+    const caras = [];
+    // Bloque de 30 que pone CrearTumor: 3 hojas x 3 filas x 5 columnas
+    for (let h = 0; h < 3; h++) for (let f = 0; f < 3; f++) for (let c = 0; c < 5; c++) {
+      const sosp = (h === 1 && f === 1 && c >= 1 && c <= 3);
+      cubito(caras, c - 2, (h - 1) * gap, f - 1, 0.86, sosp ? ROJO : AZUL, sosp ? 1 : 0.22, 'rgba(20,50,90,.3)');
+    }
+    // Vecinos al azar a los lados (fuera del rango)
+    for (let h = 0; h < 3; h++) for (let f = 0; f < 3; f++) for (const c of [-1, 5]) {
+      cubito(caras, c - 2, (h - 1) * gap, f - 1, 0.86, BLANCO, 0.2, 'rgba(0,0,0,.12)');
+    }
+    dibujarCaras(caras);
+    texto3D([0, 1 * gap + 1.3, 0], 'linea sospechosa: 3 puntos seguidos', '#d93025', 14);
+    texto3D([-3, -1 * gap - 1.1, 0], 'al azar', '#7b8794', 12);
+    texto3D([3, -1 * gap - 1.1, 0], 'al azar', '#7b8794', 12);
+    flecha([-3.6, -1 * gap - 0.6, 1.7], [3.9, -1 * gap - 0.6, 1.7], '#b5651d', 'col');
+  }
+
+  function escenaHoja() {
+    const lado = Math.min(W - 40, H - 90);
+    const t = lado / NH;
+    const x0 = (W - lado) / 2, y0 = 28;
+    for (let f = 0; f < NH; f++) for (let c = 0; c < NH; c++) {
+      const v = hojaPlana[f][c];
+      const enLinea = (f === 14 && c >= 12 && c <= 16);
+      ctx.fillStyle = enLinea ? css(ROJO) : css(gris(v));
+      ctx.fillRect(x0 + c * t, y0 + f * t, Math.ceil(t), Math.ceil(t));
+    }
+    ctx.strokeStyle = 'rgba(63,127,191,.9)'; ctx.setLineDash([5, 4]); ctx.lineWidth = 1.5;
+    ctx.strokeRect(x0 + t, y0 + t, lado - 2 * t, lado - 2 * t); ctx.setLineDash([]);
+    ctx.strokeStyle = '#2f4858'; ctx.lineWidth = 1.5; ctx.strokeRect(x0, y0, lado, lado);
+    ctx.font = '600 14px "Segoe UI", Arial, sans-serif'; ctx.fillStyle = '#1f2933'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+    ctx.fillText('Hoja 50 - Lineas: 1 - Puntos: 5', x0, y0 + lado + 10);
+    ctx.fillStyle = '#5b6b7a'; ctx.font = '13px "Segoe UI", Arial, sans-serif';
+    ctx.fillText('Haga clic en la ventana para cerrarla', x0, y0 + lado + 32);
+    ctx.textAlign = 'center'; ctx.fillStyle = '#2f4858'; ctx.font = 'bold 13px "Segoe UI", Arial, sans-serif';
+    ctx.fillText('col  -->', W / 2, 8);
+  }
+
+  // ---------- Textos del panel ----------
+  function consolaCubito() {
+    const tit = ['Hoja inferior: 49', 'Hoja intermedia: 50', 'Hoja superior: 51'];
+    let s = '';
+    for (let h = 0; h < 3; h++) {
+      s += tit[h] + '\n';
+      for (let f = 0; f < 3; f++) s += cubito27[h][f].join('\t') + '\n';
+    }
+    return s + 'El punto es sospechoso';
+  }
+  const TEXTOS = {
+    cubo: `<h2>1. El cubo completo</h2>
+      <p><code>Resonancia</code> es un cubo de <b>100 hojas</b>, cada una de <b>100 filas</b> por <b>100 columnas</b>. Aqui se dibuja con 10 x 10 x 10 para que se vea.</p>
+      <p>Cada cuadrito es un <b>punto</b> con un numero de 0 a 255, que es su tono de gris (0 negro, 255 blanco).</p>
+      <p>Un punto se ubica con <code>(ValorDe hoja fila col)</code>.</p>
+      <div class="leyenda">
+        <div><span class="c" style="background:#9aa5b1"></span> Hojas (cada piso es una hoja)</div>
+        <div><span class="c" style="background:transparent;border:2px dashed #3f7fbf"></span> Parte interna: de 1 a 98, la unica que se analiza</div>
+        <div><span class="c" style="background:#d93025"></span> Una linea sospechosa en una hoja del medio</div>
+      </div>
+      <div class="nota">Lo que queda por fuera de la caja punteada es el <b>borde</b> (0 y 99): no se analiza.</div>`,
+    punto: () => `<h2>2. Un punto sospechoso</h2>
+      <p>Un punto es sospechoso si <b>el y sus 26 vecinos</b> (el cubito de 3 x 3 x 3 = <b>27 numeros</b>) estan todos entre <b>20 y 40</b>.</p>
+      <div class="leyenda">
+        <div><span class="c" style="background:#e0a800"></span> El punto que se analiza (el del centro)</div>
+        <div><span class="c" style="background:#3f7fbf"></span> Sus 26 vecinos, todos en rango</div>
+      </div>
+      <p><b>La escalera:</b> <code>Fila3EnRango?</code> revisa 3 numeros (col), <code>Cuadro3EnRango?</code> 3 filas, y <code>PuntoSospechoso?</code> 3 hojas.</p>
+      <p>Marque <b>Separar hojas</b> para ver los 3 cuadros que imprime <code>ImprimirCubito</code>:</p>
+      <pre class="consola">${consolaCubito()}</pre>`,
+    linea: `<h2>3. Una linea sospechosa</h2>
+      <p>Una linea son <b>3 o mas puntos sospechosos seguidos</b> en la misma hoja y la misma fila. Es el indicio de un posible tumor.</p>
+      <div class="leyenda">
+        <div><span class="c" style="background:#d93025"></span> Los 3 puntos sospechosos (la linea)</div>
+        <div><span class="c" style="background:#9fbfdf"></span> Numeros en rango (30) que no alcanzan a ser sospechosos</div>
+        <div><span class="c" style="background:#ebeef1"></span> Numeros al azar de afuera</div>
+      </div>
+      <p>Es justo lo que arma <code>(CrearTumor 50 50 50)</code>: un bloque de 3 hojas x 3 filas x 5 columnas con 30.</p>
+      <p>Los azules de la orilla estan en rango, pero su cubito toca numeros al azar, entonces <b>no</b> son sospechosos. En el dibujo del programa se ven casi negros (30 / 255).</p>
+      <div class="nota"><code>InicioDeLinea?</code> hace que una linea de 4 o mas puntos cuente como <b>una sola</b>.</div>`,
+    hoja: `<h2>4. Una hoja dibujada (opcion 2)</h2>
+      <p>Asi se ve la ventana de <code>AnalizarHoja</code>: cada punto es un cuadrito de <b>5 x 5 pixeles</b> pintado con su gris (<code>Gris</code>), y los que estan en una linea, en <b>rojo</b> (<code>ColorDe</code>).</p>
+      <div class="leyenda">
+        <div><span class="c" style="background:#1e1e1e"></span> El tumor de 30: casi negro</div>
+        <div><span class="c" style="background:#d93025"></span> La linea sospechosa</div>
+        <div><span class="c" style="background:transparent;border:2px dashed #3f7fbf"></span> Parte interna (el borde se pinta, pero no se analiza)</div>
+      </div>
+      <p>En el programa la hoja es de 100 x 100, o sea 500 x 500 pixeles, y abajo quedan 60 pixeles para el texto.</p>
+      <p>Aqui la linea tiene 5 puntos seguidos: cuenta <b>1 linea</b> y <b>5 puntos</b>.</p>`
+  };
+
+  function ponerPanel() {
+    const t = TEXTOS[escena];
+    panel.innerHTML = typeof t === 'function' ? t() : t;
+    const con3D = escena !== 'hoja';
+    document.getElementById('controles').style.display = con3D ? 'flex' : 'none';
+    ayuda.style.display = con3D ? 'block' : 'none';
+    lblSeparar.style.display = (escena === 'punto' || escena === 'linea') ? 'inline' : 'none';
+  }
+
+  // ---------- Bucle ----------
+  function ajustar() {
+    const r = canvas.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+    W = r.width; H = r.height;
+    canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  function cuadro() {
+    if (chkGirar.checked && !arrastrando && escena !== 'hoja') yaw += 0.004;
+    separar += (separarMeta - separar) * 0.12;
+    ctx.clearRect(0, 0, W, H);
+    if (escena === 'cubo') escenaCubo();
+    else if (escena === 'punto') escenaPunto();
+    else if (escena === 'linea') escenaLinea();
+    else escenaHoja();
+    requestAnimationFrame(cuadro);
+  }
+
+  // Arrastrar para girar
+  let arrastrando = false, ux = 0, uy = 0;
+  canvas.addEventListener('pointerdown', e => { arrastrando = true; ux = e.clientX; uy = e.clientY; canvas.setPointerCapture(e.pointerId); });
+  canvas.addEventListener('pointermove', e => {
+    if (!arrastrando) return;
+    yaw += (e.clientX - ux) * 0.008; pitch += (e.clientY - uy) * 0.008;
+    pitch = Math.max(-1.35, Math.min(1.35, pitch));
+    ux = e.clientX; uy = e.clientY;
+  });
+  canvas.addEventListener('pointerup', () => { arrastrando = false; });
+  canvas.addEventListener('pointercancel', () => { arrastrando = false; });
+
+  chkSeparar.addEventListener('change', () => { separarMeta = chkSeparar.checked ? 1 : 0; });
+  document.getElementById('botones').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    escena = b.dataset.escena;
+    document.querySelectorAll('#botones button').forEach(x => x.classList.toggle('activo', x === b));
+    ponerPanel();
+  });
+  window.addEventListener('resize', ajustar);
+
+  const inicial = location.hash.slice(1).split('-');
+  if (TEXTOS[inicial[0]]) {
+    escena = inicial[0];
+    document.querySelectorAll('#botones button').forEach(x => x.classList.toggle('activo', x.dataset.escena === escena));
+  }
+  if (inicial[1] === 'separar') { chkSeparar.checked = true; separarMeta = 1; separar = 1; }
+
+  ajustar(); ponerPanel(); cuadro();
+})();
+</script>
+</body>
+</html>
